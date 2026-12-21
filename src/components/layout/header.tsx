@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -136,8 +136,20 @@ function UserMenu({
 }) {
   const router = useRouter();
   const logout = useStore((s) => s.logout);
+  // Dokunmatik ekranlarda hover yok — menü tıklayınca açılır/kapanır, dışarı tıklayınca kapanır
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [open]);
 
   async function onLogout() {
+    setOpen(false);
     if (isCloudMode()) {
       const { signOutCloud } = await import("@/lib/supabase/session");
       await signOutCloud();
@@ -148,8 +160,14 @@ function UserMenu({
   }
 
   return (
-    <div className="relative group">
-      <button className="flex items-center gap-2.5 pl-1 pr-2 sm:pr-3 py-1 rounded-lg hover:bg-bg2 transition-colors">
+    <div className="relative group" ref={ref}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="flex items-center gap-2.5 pl-1 pr-2 sm:pr-3 py-1 rounded-lg hover:bg-bg2 transition-colors"
+      >
         <div
           className="w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-sm shrink-0"
           style={{ background: "linear-gradient(135deg, #10b981 0%, #047857 100%)" }}
@@ -166,9 +184,16 @@ function UserMenu({
         </div>
         <ChevronDown size={14} className="text-text3 hidden sm:block" />
       </button>
-      <div className="absolute top-12 right-0 min-w-[200px] py-1 rounded-xl bg-white border border-border shadow-medium z-40 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all">
+      <div
+        role="menu"
+        className={cn(
+          "absolute top-12 right-0 min-w-[200px] py-1 rounded-xl bg-white border border-border shadow-medium z-40 transition-all",
+          open ? "opacity-100 visible" : "opacity-0 invisible md:group-hover:opacity-100 md:group-hover:visible"
+        )}
+      >
         <Link
           href="/account"
+          onClick={() => setOpen(false)}
           className="flex items-center gap-2 px-3 py-2 text-sm text-text2 hover:bg-bg2 hover:text-text"
         >
           <UserIcon size={14} /> Profilim

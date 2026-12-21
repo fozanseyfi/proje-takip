@@ -134,15 +134,17 @@ export async function pullAll(userId: string, email: string): Promise<PullResult
       acceptedAt: m.created_at,
     })
   );
+  // Her hesap kendi çalışma alanının yöneticisidir (portföy, kullanıcılar vb. açık);
+  // ortak projelerdeki diğer kişiler yönetici değildir.
   const users: User[] = profiles.map((p) => ({
     id: p.id,
     email: p.email,
     fullName: p.full_name || p.email.split("@")[0],
-    isSuperAdmin: false,
+    isSuperAdmin: p.id === userId,
     createdAt: p.created_at,
   }));
   if (!users.some((u) => u.id === userId)) {
-    users.push({ id: userId, email, fullName: email.split("@")[0], isSuperAdmin: false, createdAt: new Date().toISOString() });
+    users.push({ id: userId, email, fullName: email.split("@")[0], isSuperAdmin: true, createdAt: new Date().toISOString() });
   }
   patch.users = users;
   patch.currentUserId = userId;
