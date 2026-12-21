@@ -17,6 +17,8 @@ import { cn } from "@/lib/utils";
 import { allNavItems, isMainScope } from "./nav-config";
 import { ProjectStatsTicker } from "./project-stats-ticker";
 import { isSandboxMode } from "@/lib/sandbox";
+import { isCloudMode } from "@/lib/supabase/client";
+import { useSyncStatus } from "@/lib/supabase/sync";
 
 export function Header({ onMenuClick }: { onMenuClick?: () => void }) {
   const currentProject = useCurrentProject();
@@ -105,6 +107,7 @@ export function Header({ onMenuClick }: { onMenuClick?: () => void }) {
       </div>
 
       <div className="flex items-center gap-1 sm:gap-2">
+        {isCloudMode() && <SyncBadge />}
         <Link
           href="/notifications"
           aria-label="Bildirimler"
@@ -134,8 +137,13 @@ function UserMenu({
   const router = useRouter();
   const logout = useStore((s) => s.logout);
 
-  function onLogout() {
-    logout();
+  async function onLogout() {
+    if (isCloudMode()) {
+      const { signOutCloud } = await import("@/lib/supabase/session");
+      await signOutCloud();
+    } else {
+      logout();
+    }
     router.push("/login");
   }
 
@@ -175,5 +183,23 @@ function UserMenu({
         </button>
       </div>
     </div>
+  );
+}
+
+/** Bulut kayıt durumu — Kaydediliyor / Kaydedildi / Kaydedilemedi / Çevrimdışı */
+function SyncBadge() {
+  const { status, error } = useSyncStatus();
+  if (status === "idle") return null;
+  const map = {
+    saving: { text: "Kaydediliyor…", cls: "text-text3" },
+    saved: { text: "Kaydedildi", cls: "text-accent" },
+    error: { text: "Kaydedilemedi", cls: "text-red" },
+    offline: { text: "Çevrimdışı", cls: "text-yellow" },
+  } as const;
+  const m = map[status];
+  return (
+    <span className={cn("hidden sm:inline text-[11px] font-semibold px-2", m.cls)} title={error ?? "Veriler buluta kaydedilir"}>
+      {m.text}
+    </span>
   );
 }

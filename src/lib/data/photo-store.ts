@@ -9,15 +9,37 @@
  *
  * Eski kayıtlarda url doğrudan "data:..." olabilir — resolve fonksiyonları ikisini de destekler.
  *
- * NOT: Veri Yedeği (JSON export) sadece localStorage'ı alır; fotoğraflar yedeğe girmez.
- * Supabase Storage entegrasyonunda bu modül bir bucket upload'ı ile değiştirilecek.
+ * Bulut modunda (Supabase) senkron katmanı "idb:" fotoğrafları Storage'a yükler ve
+ * referansı "sb:{projectId}/{dosya}" yapar. "sb:" fotoğraflar indirilip blob URL olarak
+ * gösterilir (aynı kaynak — PDF üretiminde CORS sorunu olmaz).
  */
 
 import { useEffect, useState } from "react";
+import { getSupabase } from "@/lib/supabase/client";
 
 const DB_NAME = "ges-photos";
 const STORE = "photos";
 const IDB_PREFIX = "idb:";
+const SB_PREFIX = "sb:";
+const sbCache = new Map<string, Promise<string>>();
+
+export function isCloudPhotoUrl(url: string): boolean {
+  return url.startsWith(SB_PREFIX);
+}
+
+/** "sb:{yol}" → blob URL (önbellekli). Bulunamazsa "". */
+function resolveCloudPhoto(url: string): Promise<string> {
+  let p = sbCache.get(url);
+  if (!p) {
+    p = getSupabase()
+      .storage.from("photos")
+      .download(url.slice(SB_PREFIX.length))
+      .then(({ data, error }) => (error || !data ? "" : URL.createObjectURL(data)))
+      .catch(() => "");
+    sbCache.set(url, p);
+  }
+  return p;
+}
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -62,12 +84,18 @@ export async function putPhoto(dataUrl: string): Promise<string> {
 }
 
 export async function deletePhoto(url: string): Promise<void> {
+  if (isCloudPhotoUrl(url)) {
+    await getSupabase().storage.from("photos").remove([url.slice(SB_PREFIX.length)]);
+    sbCache.delete(url);
+    return;
+  }
   if (!isIdbPhotoUrl(url)) return;
   await tx("readwrite", (s) => s.delete(url.slice(IDB_PREFIX.length)));
 }
 
 /** "idb:<id>" → data URL. data:/http(s): url'ler aynen döner. Bulunamazsa "". */
 export async function resolvePhotoUrl(url: string): Promise<string> {
+  if (isCloudPhotoUrl(url)) return resolveCloudPhoto(url);
   if (!isIdbPhotoUrl(url)) return url;
   try {
     const v = await tx<string | undefined>("readonly", (s) => s.get(url.slice(IDB_PREFIX.length)));
@@ -97,7 +125,7 @@ export function useResolvedPhotoUrls(urls: string[]): string[] {
   }, [key]);
   // Henüz çözülmemişse data: url'leri hemen göster, idb olanlar için boş
   if (resolved.key === key) return resolved.urls;
-  return urls.map((u) => (isIdbPhotoUrl(u) ? "" : u));
+  return urls.map((u) => (isIdbPhotoUrl(u) || isCloudPhotoUrl(u) ? "" : u));
 }
 
 /**
