@@ -6,7 +6,7 @@ import { useStore } from "@/lib/store";
 import { isSandboxMode } from "@/lib/sandbox";
 import { isCloudMode, getSupabase } from "@/lib/supabase/client";
 import { bootCloud, importPreCloudData, dismissPreCloudData } from "@/lib/supabase/session";
-import { stopSync } from "@/lib/supabase/sync";
+import { stopSync, errorText } from "@/lib/supabase/sync";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 
@@ -64,7 +64,7 @@ function CloudGate({ children }: { children: React.ReactNode }) {
       } catch (e) {
         if (cancelled) return;
         console.error(e);
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorText(e));
         setState("error");
       }
     };
@@ -129,7 +129,7 @@ function CloudGate({ children }: { children: React.ReactNode }) {
                 await importPreCloudData();
                 setImportOffer(null);
               } catch (e) {
-                alert(`Aktarım sırasında hata: ${e instanceof Error ? e.message : String(e)}`);
+                alert(`Aktarım sırasında hata: ${errorText(e)}`);
               } finally {
                 setImporting(false);
               }

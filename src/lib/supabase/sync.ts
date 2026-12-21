@@ -246,6 +246,7 @@ async function flush(): Promise<void> {
   running = true;
   const base = prev;
   try {
+    repairMissingIds();
     // Fotoğrafları önce Storage'a taşı (store'u günceller → yeni tur tetiklenir)
     const movedPhotos = await uploadPendingPhotos();
     const cur = snapshotOf(useStore.getState());
@@ -254,7 +255,7 @@ async function flush(): Promise<void> {
     if (did || movedPhotos) setStatus("saved");
   } catch (err) {
     console.error("[sync]", err);
-    setStatus("error", err instanceof Error ? err.message : String(err));
+    setStatus("error", errorText(err));
     // prev ilerletilmez → bir sonraki değişiklikte / 15 sn sonra tekrar denenir
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
@@ -377,6 +378,31 @@ async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
     }
   }
   return did;
+}
+
+/** Supabase hataları (PostgrestError) Error örneği değildir — okunur metne çevir */
+export function errorText(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (err && typeof err === "object" && "message" in err) return String((err as { message: unknown }).message);
+  return String(err);
+}
+
+/**
+ * Eski bir hata nedeniyle kimliksiz (id: undefined) kaydedilmiş kayıtlara kimlik ata.
+ * Kimliksiz kayıt veritabanına yazılamaz (birincil anahtar).
+ */
+export function repairMissingIds(): boolean {
+  const s = useStore.getState();
+  const patch: Record<string, AnyItem[]> = {};
+  for (const k of COLLECTIONS) {
+    const arr = s[k] as AnyItem[];
+    if (arr.some((x) => !x?.id)) {
+      patch[k] = arr.filter(Boolean).map((x) => (x.id ? x : { ...x, id: crypto.randomUUID() }));
+    }
+  }
+  if (Object.keys(patch).length === 0) return false;
+  useStore.setState(patch as Partial<StoreState>);
+  return true;
 }
 
 // ─── Fotoğraflar: idb: → Storage ───

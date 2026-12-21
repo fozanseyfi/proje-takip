@@ -1104,9 +1104,9 @@ export const useStore = create<StoreState>()(
             )
           );
           const fresh: PersonnelAttendance[] = writable.map((r) => ({
-            id: uid(),
             recordedAt,
             ...r,
+            id: uid(),
           }));
           return { personnelAttendance: [...keep, ...fresh] };
         });
@@ -1126,9 +1126,9 @@ export const useStore = create<StoreState>()(
             )
           );
           const fresh: MachineAttendance[] = writable.map((r) => ({
-            id: uid(),
             recordedAt,
             ...r,
+            id: uid(),
           }));
           return { machineAttendance: [...keep, ...fresh] };
         });
@@ -1197,11 +1197,12 @@ export const useStore = create<StoreState>()(
           }));
           return updated;
         }
+        // r.id undefined gelebilir — spread'den SONRA atanmalı, yoksa üretilen id ezilir
         const created: DailyReport = {
-          id: uid(),
+          ...r,
+          id: r.id ?? uid(),
           createdAt: now(),
           updatedAt: now(),
-          ...r,
         } as DailyReport;
         set((s) => ({ dailyReports: [...s.dailyReports, created] }));
         return created;

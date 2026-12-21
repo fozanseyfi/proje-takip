@@ -4,7 +4,7 @@
 
 import { useStore, type StoreState } from "@/lib/store";
 import { getSupabase } from "./client";
-import { pullAll, startSync, stopSync, flushNow, COLLECTIONS, MAPS } from "./sync";
+import { pullAll, startSync, stopSync, flushNow, repairMissingIds, COLLECTIONS, MAPS } from "./sync";
 
 /** Bu cihazda en son hangi bulut kullanıcısının verisi önbellekte */
 const CLOUD_USER_KEY = "ges-cloud-user";
@@ -77,6 +77,7 @@ export async function importPreCloudData(): Promise<number> {
 
   stopSync();
   useStore.setState(patch);
+  repairMissingIds();
   startSync({ uploadAll: true });
   await flushNow();
   window.localStorage.removeItem(PRE_CLOUD_KEY);
