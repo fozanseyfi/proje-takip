@@ -46,39 +46,54 @@ export async function bootCloud(): Promise<BootResult> {
   // Farklı bir kullanıcının önbelleği varsa önce temizle (veri sızmasın)
   if (lastCloudUser && lastCloudUser !== userId) clearLocalData();
 
-  const { projectCount } = await pullAll(userId, email);
+  await pullAll(userId, email);
   window.localStorage.setItem(CLOUD_USER_KEY, userId);
   startSync();
 
+  // Bulut öncesi yerel veri varsa (hesapta başka projeler olsa da) aktarım öner
   let localImport: { projectCount: number } | null = null;
-  if (projectCount === 0) {
-    const pre = readLocal<{ state?: Partial<StoreState> }>(PRE_CLOUD_KEY);
-    const n = pre?.state?.projects?.length ?? 0;
-    if (n > 0) localImport = { projectCount: n };
-  }
+  const pre = readLocal<{ state?: Partial<StoreState> }>(PRE_CLOUD_KEY);
+  const cloudIds = new Set(useStore.getState().projects.map((p) => p.id));
+  const n = (pre?.state?.projects ?? []).filter((p) => !cloudIds.has(p.id)).length;
+  if (n > 0) localImport = { projectCount: n };
   return { kind: "ready", userId, email, localImport };
 }
 
-/** Bulut öncesi yerel veriyi hesaba yükle. */
+/**
+ * Bulut öncesi yerel veriyi hesaba EKLE (hesaptaki mevcut veri korunur).
+ * Senkron açıkken store birleştirilir; senkron yalnızca yeni kayıtları yükler.
+ */
 export async function importPreCloudData(): Promise<number> {
   const pre = readLocal<{ state?: Partial<StoreState> }>(PRE_CLOUD_KEY);
   const st = pre?.state;
   if (!st?.projects?.length) return 0;
-  const uid = useStore.getState().currentUserId;
-  const patch: Partial<StoreState> = { projects: st.projects.map((p) => ({ ...p, createdBy: uid ?? p.createdBy })) };
-  for (const k of COLLECTIONS) (patch as Record<string, unknown>)[k] = (st as Record<string, unknown>)[k] ?? [];
-  for (const k of MAPS) (patch as Record<string, unknown>)[k] = (st as Record<string, unknown>)[k] ?? {};
-  // Personel / makine havuzu kullanıcıya bağlı — yeni hesaba devret
-  patch.personnelMaster = (patch.personnelMaster ?? []).map((p) => ({ ...p, ownerUserId: uid ?? p.ownerUserId }));
-  patch.machinesMaster = (patch.machinesMaster ?? []).map((m) => ({ ...m, ownerUserId: uid ?? m.ownerUserId }));
-  if (st.panelName) patch.panelName = st.panelName;
-  if (st.customWbsTemplate) patch.customWbsTemplate = st.customWbsTemplate;
-  patch.currentProjectId = st.currentProjectId ?? st.projects[0].id;
+  const cur = useStore.getState();
+  const uid = cur.currentUserId;
+  const ensureId = <T extends { id?: string }>(x: T): T => (x?.id ? x : { ...x, id: crypto.randomUUID() });
+  const mergeById = <T extends { id?: string }>(a: T[], b: T[]): T[] => {
+    const ids = new Set(a.map((x) => x.id));
+    return [...a, ...b.filter(Boolean).map(ensureId).filter((x) => !ids.has(x.id))];
+  };
 
-  stopSync();
+  const localProjects = st.projects.map((p) => ({ ...p, createdBy: uid ?? p.createdBy }));
+  const added = localProjects.filter((p) => !cur.projects.some((c) => c.id === p.id));
+  const patch: Partial<StoreState> = { projects: [...cur.projects, ...added] };
+  for (const k of COLLECTIONS) {
+    let local = ((st as Record<string, unknown>)[k] ?? []) as { id?: string; ownerUserId?: string }[];
+    // Personel / makine havuzu kullanıcıya bağlı — yeni hesaba devret
+    if ((k === "personnelMaster" || k === "machinesMaster") && uid) local = local.map((x) => ({ ...x, ownerUserId: uid }));
+    (patch as Record<string, unknown>)[k] = mergeById(cur[k] as { id?: string }[], local);
+  }
+  for (const k of MAPS) {
+    const local = ((st as Record<string, unknown>)[k] ?? {}) as Record<string, unknown>;
+    (patch as Record<string, unknown>)[k] = { ...local, ...(cur[k] as Record<string, unknown>) };
+  }
+  if (!cur.panelName && st.panelName) patch.panelName = st.panelName;
+  if (!cur.customWbsTemplate && st.customWbsTemplate) patch.customWbsTemplate = st.customWbsTemplate;
+  patch.currentProjectId = added[0]?.id ?? cur.currentProjectId;
+
   useStore.setState(patch);
   repairMissingIds();
-  startSync({ uploadAll: true });
   await flushNow();
   window.localStorage.removeItem(PRE_CLOUD_KEY);
   return st.projects.length;

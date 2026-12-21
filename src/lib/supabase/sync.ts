@@ -294,13 +294,15 @@ async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
 
   // 2) Koleksiyonlar + haritalar (paralel)
   const jobs: Promise<void>[] = [];
+  const projectIds = new Set(b.projects.map((p) => p.id));
   for (const k of COLLECTIONS) {
     const A = a[k] as AnyItem[];
     const B = b[k] as AnyItem[];
     if (A === B) continue;
     const before = new Map(A.map((x) => [x.id, x]));
     const ids = new Set(B.map((x) => x.id));
-    const upserts = B.filter((x) => before.get(x.id) !== x);
+    // Silinmiş bir projeye ait "yetim" kayıtlar yazılamaz (yabancı anahtar) — atla
+    const upserts = B.filter((x) => before.get(x.id) !== x && (!x.projectId || projectIds.has(x.projectId)));
     const deletes = A.filter((x) => !ids.has(x.id)).map((x) => x.id);
     if (upserts.length) {
       mark();
@@ -327,7 +329,6 @@ async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
       }
     }
   }
-  const projectIds = new Set(b.projects.map((p) => p.id));
   for (const k of MAPS) {
     const A = a[k] as Record<string, unknown>;
     const B = b[k] as Record<string, unknown>;
