@@ -273,6 +273,17 @@ async function flush(): Promise<void> {
   }
 }
 
+/** Referans farklı ama içerik aynı mı? (yeniden oluşturulmuş ama değişmemiş kayıt) */
+function sameContent(x: unknown, y: unknown): boolean {
+  if (x === y) return true;
+  if (x == null || y == null) return false;
+  try {
+    return JSON.stringify(x) === JSON.stringify(y);
+  } catch {
+    return false;
+  }
+}
+
 async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
   const sb = getSupabase();
   let did = false;
@@ -284,7 +295,7 @@ async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
   // 1) Projeler (önce — diğer kayıtların yabancı anahtarı)
   if (a.projects !== b.projects) {
     const before = new Map(a.projects.map((p) => [p.id, p]));
-    const upserts = b.projects.filter((p) => before.get(p.id) !== p);
+    const upserts = b.projects.filter((p) => !sameContent(before.get(p.id), p));
     if (upserts.length) {
       mark();
       for (const c of chunks(upserts)) {
@@ -304,7 +315,9 @@ async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
     const before = new Map(A.map((x) => [x.id, x]));
     const ids = new Set(B.map((x) => x.id));
     // Silinmiş bir projeye ait "yetim" kayıtlar yazılamaz (yabancı anahtar) — atla
-    const upserts = B.filter((x) => before.get(x.id) !== x && (!x.projectId || projectIds.has(x.projectId)));
+    const upserts = B.filter(
+      (x) => before.get(x.id) !== x && !sameContent(before.get(x.id), x) && (!x.projectId || projectIds.has(x.projectId))
+    );
     const deletes = A.filter((x) => !ids.has(x.id)).map((x) => x.id);
     if (upserts.length) {
       mark();
@@ -336,7 +349,7 @@ async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
     const B = b[k] as Record<string, unknown>;
     if (A === B) continue;
     const rows = Object.keys(B)
-      .filter((pid) => A[pid] !== B[pid] && projectIds.has(pid))
+      .filter((pid) => !sameContent(A[pid], B[pid]) && projectIds.has(pid))
       .map((pid) => ({ project_id: pid, kind: k, data: B[pid] }));
     if (rows.length) {
       mark();
@@ -350,7 +363,7 @@ async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
   }
 
   // 3) Kullanıcı tercihleri → profil
-  if (a.panelName !== b.panelName || a.customWbsTemplate !== b.customWbsTemplate) {
+  if (a.panelName !== b.panelName || !sameContent(a.customWbsTemplate ?? null, b.customWbsTemplate ?? null)) {
     const uid = useStore.getState().currentUserId;
     if (uid) {
       mark();
@@ -409,27 +422,38 @@ export function repairMissingIds(): boolean {
 }
 
 // ─── Fotoğraflar: idb: → Storage ───
+/** Bu cihazda dosyası bulunmayan (başka cihazda çekilmiş / silinmiş) idb fotoğrafları — tekrar denenmez */
+const missingPhotos = new Set<string>();
+
 async function uploadPendingPhotos(): Promise<boolean> {
   const reports = useStore.getState().dailyReports;
-  const pending = reports.filter((r) => r.photos?.some((p) => isIdbPhotoUrl(p.url)));
+  const pending = reports.filter((r) => r.photos?.some((p) => isIdbPhotoUrl(p.url) && !missingPhotos.has(p.url)));
   if (pending.length === 0) return false;
   const sb = getSupabase();
   const replaced = new Map<string, DailyReport>();
   for (const r of pending) {
+    let changed = false;
     const photos = await Promise.all(
       r.photos.map(async (p) => {
-        if (!isIdbPhotoUrl(p.url)) return p;
+        if (!isIdbPhotoUrl(p.url) || missingPhotos.has(p.url)) return p;
         const dataUrl = await resolvePhotoUrl(p.url);
-        if (!dataUrl) return p;
+        if (!dataUrl) {
+          missingPhotos.add(p.url);
+          return p;
+        }
         const blob = await (await fetch(dataUrl)).blob();
         const path = `${r.projectId}/${p.url.slice(4)}.jpg`;
         const { error } = await sb.storage.from("photos").upload(path, blob, { upsert: true, contentType: blob.type || "image/jpeg" });
         if (error) throw error;
+        changed = true;
         return { ...p, url: `sb:${path}` };
       })
     );
-    replaced.set(r.id, { ...r, photos });
+    // Yalnızca gerçekten yüklenen fotoğraf varsa raporu güncelle — aksi halde
+    // her turda yeni nesne → yeni senkron turu → sonsuz "Kaydediliyor" döngüsü
+    if (changed) replaced.set(r.id, { ...r, photos });
   }
+  if (replaced.size === 0) return false;
   useStore.setState((s) => ({ dailyReports: s.dailyReports.map((r) => replaced.get(r.id) ?? r) }));
   return true;
 }
