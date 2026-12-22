@@ -54,7 +54,7 @@ export const SITE = "pm.fozanseyfi.com";
 
 /**
  * Standart alt bilgi — platformdaki TÜM PDF'lerde aynı:
- *   pm.fozanseyfi.com · Gizli · Kurum içi kullanım içindir · Sayfa x / y
+ *   (sol boş) · Gizli · Kurum içi kullanım içindir · Sayfa x / y
  * Belgede "Geist" fontu kayıtlı olmalı (bold yoksa normal kullanılır).
  * Sayfa boyutu/yönü her sayfadan okunur (dikey + yatay belgeler).
  */
@@ -73,7 +73,6 @@ export function stampStandardFooter(doc: JsPDF, opts: { marginX?: number; from?:
     doc.setFont("Geist", "normal");
     doc.setFontSize(7);
     doc.setTextColor(MUTED[0], MUTED[1], MUTED[2]);
-    doc.text(SITE, mx, h - 5);
     doc.text("Gizli · Kurum içi kullanım içindir", w / 2, h - 5, { align: "center" });
     doc.setFont("Geist", hasBold ? "bold" : "normal");
     doc.setTextColor(NAVY_DEEP[0], NAVY_DEEP[1], NAVY_DEEP[2]);
