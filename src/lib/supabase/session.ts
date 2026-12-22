@@ -5,7 +5,7 @@
 import { useStore, type StoreState } from "@/lib/store";
 import { getSupabase } from "./client";
 import { backupGet, backupSet, backupDel } from "./local-backup";
-import { pullAll, startSync, stopSync, flushNow, repairMissingIds, COLLECTIONS, MAPS } from "./sync";
+import { pullAll, startSync, stopSync, flushNow, repairMissingIds, hasPendingChanges, COLLECTIONS, MAPS } from "./sync";
 
 /** Bu cihazda en son hangi bulut kullanıcısının verisi önbellekte */
 const CLOUD_USER_KEY = "ges-cloud-user";
@@ -50,6 +50,7 @@ export async function bootCloud(): Promise<BootResult> {
   if (lastCloudUser && lastCloudUser !== userId) clearLocalData();
 
   await pullAll(userId, email);
+  lastPull = Date.now();
   window.localStorage.setItem(CLOUD_USER_KEY, userId);
   startSync();
 
@@ -115,6 +116,28 @@ function clearLocalData() {
   stopSync();
   useStore.getState().resetAll();
   window.localStorage.removeItem(CLOUD_USER_KEY);
+}
+
+let lastPull = Date.now();
+
+/**
+ * Buluttan tazele (başka kullanıcıların değişiklikleri, yeni paylaşılan projeler).
+ * Bekleyen yerel değişiklik varsa atlanır — önce onlar yazılmalı.
+ */
+export async function refreshFromCloud(minIntervalMs = 30_000): Promise<boolean> {
+  if (Date.now() - lastPull < minIntervalMs || hasPendingChanges()) return false;
+  const sb = getSupabase();
+  const { data } = await sb.auth.getSession();
+  const u = data.session?.user;
+  if (!u) return false;
+  lastPull = Date.now();
+  stopSync();
+  try {
+    await pullAll(u.id, u.email ?? "");
+  } finally {
+    startSync();
+  }
+  return true;
 }
 
 /** Çıkış: bekleyen değişiklikleri yaz, oturumu kapat, cihazdaki önbelleği temizle. */

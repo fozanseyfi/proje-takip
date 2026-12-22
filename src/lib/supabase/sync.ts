@@ -17,7 +17,7 @@
 import { create } from "zustand";
 import { useStore, type StoreState } from "@/lib/store";
 import type { Project, ProjectMember, User, DailyReport } from "@/lib/store/types";
-import { getSupabase } from "./client";
+import { getSupabase, PLATFORM_OWNER_EMAIL } from "./client";
 import { isIdbPhotoUrl, resolvePhotoUrl } from "@/lib/data/photo-store";
 
 /** Supabase "records" tablosuna giden koleksiyonlar */
@@ -132,19 +132,26 @@ export async function pullAll(userId: string, email: string): Promise<PullResult
       invitedBy: m.user_id,
       invitedAt: m.created_at,
       acceptedAt: m.created_at,
+      isOwner: m.role === "owner",
     })
   );
-  // Her hesap kendi çalışma alanının yöneticisidir (portföy, kullanıcılar vb. açık);
-  // ortak projelerdeki diğer kişiler yönetici değildir.
+  // Süper Admin yalnızca platform sahibi. Diğer herkes kendi projelerinin sahibi,
+  // davet edildiği projelerde ise davetteki rolüyle çalışır.
   const users: User[] = profiles.map((p) => ({
     id: p.id,
     email: p.email,
     fullName: p.full_name || p.email.split("@")[0],
-    isSuperAdmin: p.id === userId,
+    isSuperAdmin: p.email.toLowerCase() === PLATFORM_OWNER_EMAIL,
     createdAt: p.created_at,
   }));
   if (!users.some((u) => u.id === userId)) {
-    users.push({ id: userId, email, fullName: email.split("@")[0], isSuperAdmin: true, createdAt: new Date().toISOString() });
+    users.push({
+      id: userId,
+      email,
+      fullName: email.split("@")[0],
+      isSuperAdmin: email.toLowerCase() === PLATFORM_OWNER_EMAIL,
+      createdAt: new Date().toISOString(),
+    });
   }
   patch.users = users;
   patch.currentUserId = userId;

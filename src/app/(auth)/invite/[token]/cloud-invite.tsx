@@ -85,7 +85,8 @@ export function CloudInvite({ token }: { token: string }) {
       const { data: projectId, error: accErr } = await sb.rpc("accept_invitation", { p_token: token });
       if (accErr) throw accErr;
       if (typeof projectId === "string") useStore.setState({ currentProjectId: projectId });
-      window.location.href = "/dashboard";
+      // Portföyde davetli proje mavi çerçeveyle görünür
+      window.location.href = "/portfolio";
     } catch (err) {
       setError(translateAuthError(errorText(err)));
       setBusy(false);

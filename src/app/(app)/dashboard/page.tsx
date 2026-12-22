@@ -64,6 +64,7 @@ import { useToast } from "@/components/ui/toast";
 import { downloadManagementReportPDF } from "@/lib/pdf/management-report";
 import { usePanelName } from "@/lib/store";
 import { ResolvedImg } from "@/components/ui/resolved-img";
+import { useProjectAccess, ROLE_LABEL } from "@/lib/project-access";
 import {
   formatDate,
   daysBetween,
@@ -77,6 +78,7 @@ import {
 
 export default function DashboardPage() {
   const project = useCurrentProject();
+  const access = useProjectAccess(project?.id);
   const wbs = useProjectWbs(project?.id);
   const planned = useProjectPlanned(project?.id);
   const realized = useProjectRealized(project?.id);
@@ -275,6 +277,18 @@ export default function DashboardPage() {
 
   return (
     <>
+      {access.isShared && (
+        <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border-2 border-blue/50 bg-blue/5 px-4 py-2.5 text-sm">
+          <span className="inline-flex items-center rounded-full bg-blue px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+            Davetli proje
+          </span>
+          <span className="text-text2">
+            Rolünüz: <strong className="text-text">{ROLE_LABEL[access.role]}</strong>
+            {access.ownerName && <> · Proje sahibi: <strong className="text-text">{access.ownerName}</strong></>}
+            {!access.canEdit && <> · Yalnızca görüntüleme yetkiniz var</>}
+          </span>
+        </div>
+      )}
       {/* HERO */}
       <div className="mb-6 animate-slide-up">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">

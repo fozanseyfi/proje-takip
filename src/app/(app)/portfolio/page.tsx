@@ -6,6 +6,7 @@ import { Globe, ArrowUpDown, MapPin, Plus, ShieldAlert, Sparkles, ArrowRight, Ch
 import { useStore, useCurrentUser, isDemoProject, DEMO_REPORT_DATE } from "@/lib/store";
 import type { Project, ProjectStatus } from "@/lib/store/types";
 import { CloneProjectDialog } from "@/components/projects/clone-project-dialog";
+import { useProjectAccessMap, ROLE_LABEL } from "@/lib/project-access";
 import { Card, CardTitle, KpiCard } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
@@ -23,6 +24,7 @@ export default function PortfolioPage() {
   const lookahead = useStore((s) => s.lookahead);
   const setCurrentProject = useStore((s) => s.setCurrentProject);
   const updateProject = useStore((s) => s.updateProject);
+  const access = useProjectAccessMap();
 
   const [sortBy, setSortBy] = useState<"name" | "spi" | "progress">("spi");
   const [disclaimerOpen, setDisclaimerOpen] = useState(false);
@@ -67,11 +69,11 @@ export default function PortfolioPage() {
     return { total: rows.length, active, avgSpi, avgReal };
   }, [rows]);
 
-  if (!user?.isSuperAdmin) {
+  if (!user) {
     return (
       <Card>
         <CardTitle>Yetki Yok</CardTitle>
-        <Alert variant="warning">Portfolio Dashboard sadece Süper Admin tarafından erişilebilir.</Alert>
+        <Alert variant="warning">Portföyü görmek için giriş yapın.</Alert>
       </Card>
     );
   }
@@ -139,7 +141,7 @@ export default function PortfolioPage() {
         <KpiCard
           label="Görüntüleme"
           value={`${user.fullName}`}
-          sub="Süper Admin"
+          sub={user.isSuperAdmin ? "Platform Sahibi" : "Kullanıcı"}
           valueClassName="!text-sm !leading-tight"
         />
       </div>
@@ -148,6 +150,12 @@ export default function PortfolioPage() {
         <h2 className="font-display text-sm font-bold text-text uppercase tracking-wider">
           Proje Listesi
         </h2>
+        {[...access.values()].some((a) => a.isShared) && (
+          <div className="hidden sm:flex items-center gap-3 text-[11px] text-text3 mr-auto ml-4">
+            <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-sm border-2 border-green/40" /> Kendi projem</span>
+            <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-sm border-2 border-blue/70" /> Davetli olduğum proje</span>
+          </div>
+        )}
         <button
           onClick={() => setSortBy((s) => (s === "spi" ? "name" : s === "name" ? "progress" : "spi"))}
           className="flex items-center gap-1.5 text-xs text-text2 hover:text-text"
@@ -160,17 +168,26 @@ export default function PortfolioPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {sortedRows.map((r) => {
           const lvl = spiLevel(r.spi);
+          const acc = access.get(r.project.id);
+          const shared = acc?.isShared === true;
           return (
             <div
               key={r.project.id}
               className={cn(
                 "relative block rounded-2xl p-5 border bg-white shadow-soft transition-all hover:-translate-y-0.5 hover:shadow-medium",
-                lvl === "bad" && "border-red/30",
-                lvl === "warn" && "border-yellow/30",
-                lvl === "good" && "border-green/30",
-                !lvl && "border-border"
+                // Davetli proje: mavi kalın çerçeve (kendi projelerinden ayırt edilsin)
+                shared && "border-2 border-blue/60 ring-2 ring-blue/10",
+                !shared && lvl === "bad" && "border-red/30",
+                !shared && lvl === "warn" && "border-yellow/30",
+                !shared && lvl === "good" && "border-green/30",
+                !shared && !lvl && "border-border"
               )}
             >
+              {shared && (
+                <div className="absolute -top-2.5 left-4 inline-flex items-center gap-1 rounded-full bg-blue px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white shadow-soft">
+                  Davetli · {ROLE_LABEL[acc!.role]}
+                </div>
+              )}
               <div className="flex items-start justify-between mb-2 gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
@@ -182,6 +199,9 @@ export default function PortfolioPage() {
                     <MapPin size={11} />
                     {r.project.location}
                   </div>
+                  {shared && acc?.ownerName && (
+                    <div className="text-[11px] text-blue font-semibold mt-1">Proje sahibi: {acc.ownerName}</div>
+                  )}
                 </div>
                 {isDemoProject(r.project) ? (
                   <span
@@ -190,7 +210,7 @@ export default function PortfolioPage() {
                   >
                     Örnek Proje
                   </span>
-                ) : (
+                ) : acc && !acc.canEdit ? null : (
                   <StatusSelector
                     status={r.project.status}
                     onChange={(next) => updateProject(r.project.id, { status: next })}

@@ -70,6 +70,8 @@ export interface ProjectMember {
   invitedBy: string;
   invitedAt: string;
   acceptedAt?: string | null;
+  /** Bulut: projenin sahibi (oluşturan) — rolü değiştirilemez, çıkarılamaz */
+  isOwner?: boolean;
 }
 
 export interface Invitation {

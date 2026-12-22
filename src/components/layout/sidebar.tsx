@@ -23,7 +23,8 @@ const TONE_STYLES: Record<NavTone, { dot: string; icon: string; activeBg: string
 function PortfolioBlock({ collapsed, onItemClick }: { collapsed: boolean; onItemClick?: () => void }) {
   const pathname = usePathname();
   const user = useCurrentUser();
-  if (!user?.isSuperAdmin) return null;
+  // Portföy herkese açık: kullanıcı kendi projelerini + davetli olduğu projeleri görür
+  if (!user) return null;
   const active = pathname === portfolioItem.href || pathname?.startsWith(portfolioItem.href + "/");
 
   if (collapsed) {

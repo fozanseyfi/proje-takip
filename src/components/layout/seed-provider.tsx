@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useStore } from "@/lib/store";
 import { isSandboxMode } from "@/lib/sandbox";
 import { isCloudMode, getSupabase } from "@/lib/supabase/client";
-import { bootCloud, importPreCloudData, dismissPreCloudData } from "@/lib/supabase/session";
+import { bootCloud, importPreCloudData, dismissPreCloudData, refreshFromCloud } from "@/lib/supabase/session";
 import { stopSync, errorText } from "@/lib/supabase/sync";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -70,6 +70,12 @@ function CloudGate({ children }: { children: React.ReactNode }) {
     };
     void run();
 
+    // Sekmeye dönülünce buluttan tazele (yeni paylaşılan projeler, ekip değişiklikleri)
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshFromCloud().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
     const { data: sub } = getSupabase().auth.onAuthStateChange((event) => {
       if (event === "SIGNED_OUT") {
         stopSync();
@@ -78,6 +84,7 @@ function CloudGate({ children }: { children: React.ReactNode }) {
     });
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
       sub.subscription.unsubscribe();
     };
   }, [router]);

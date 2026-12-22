@@ -17,6 +17,7 @@ import type { Role } from "@/lib/store/types";
 import { useToast } from "@/components/ui/toast";
 import { isCloudMode, getSupabase } from "@/lib/supabase/client";
 import { flushNow, errorText } from "@/lib/supabase/sync";
+import { useProjectAccess } from "@/lib/project-access";
 
 /** Bulut: davet e-postasını sunucudan gönder */
 async function sendInviteEmail(invitationId: string): Promise<{ ok: boolean; kind?: string; error?: string }> {
@@ -58,6 +59,8 @@ export default function TeamPage() {
 
   const toast = useToast((s) => s.push);
   const cloud = isCloudMode();
+  const access = useProjectAccess(project?.id);
+  const canManage = access.canManage;
   const [inviteOpen, setInviteOpen] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
 
@@ -119,9 +122,24 @@ export default function TeamPage() {
         description={`${memberRows.length} üye · ${invitations.filter((i) => !i.acceptedAt).length} bekleyen davet`}
         icon={Users}
         actions={
-          <Button variant="accent" onClick={() => setInviteOpen(true)}>
-            <UserPlus size={14} /> Davet Et
-          </Button>
+          canManage ? (
+            <Button variant="accent" onClick={() => setInviteOpen(true)}>
+              <UserPlus size={14} /> Davet Et
+            </Button>
+          ) : access.isShared ? (
+            <Button
+              variant="outline"
+              onClick={async () => {
+                if (!currentUser || !project) return;
+                if (!(await confirmAction({ title: "Projeden ayrılınsın mı?", message: "Bu projeye erişiminiz kalkar. Tekrar katılmak için yeniden davet gerekir.", confirmText: "Ayrıl" }))) return;
+                const { error } = await getSupabase().from("project_members").delete().eq("project_id", project.id).eq("user_id", currentUser.id);
+                if (error) return toast(`Ayrılamadınız: ${error.message}`, "error");
+                window.location.href = "/portfolio";
+              }}
+            >
+              Projeden ayrıl
+            </Button>
+          ) : undefined
         }
       />
 
@@ -146,9 +164,9 @@ export default function TeamPage() {
                   <TR key={member.id}>
                     <TD>
                       <div className="font-medium">{user?.fullName ?? "—"}</div>
-                      {user?.isSuperAdmin && (
+                      {member.isOwner && (
                         <Badge variant="purple" className="mt-0.5">
-                          Süper Admin
+                          Proje Sahibi
                         </Badge>
                       )}
                     </TD>
@@ -157,7 +175,7 @@ export default function TeamPage() {
                       <Select
                         value={member.role}
                         onChange={(e) => void changeRole(member.id, member.userId, e.target.value as Role)}
-                        disabled={user?.isSuperAdmin}
+                        disabled={member.isOwner || !canManage}
                         className="!py-1 !px-2 !text-xs"
                       >
                         <option value="project_manager">Proje Yöneticisi</option>
@@ -170,7 +188,7 @@ export default function TeamPage() {
                     </TD>
                     <TD>
                       <div className="flex justify-end">
-                        {!user?.isSuperAdmin && member.userId !== currentUser?.id && (
+                        {!member.isOwner && canManage && member.userId !== currentUser?.id && (
                           <button
                             onClick={async () => {
                               if (await confirmAction({
@@ -230,7 +248,7 @@ export default function TeamPage() {
                     </TD>
                     <TD>
                       <div className="flex flex-wrap items-center gap-3">
-                      {cloud && !i.acceptedAt && (
+                      {cloud && canManage && !i.acceptedAt && (
                         <button
                           onClick={() => void emailInvite(i.id, i.email)}
                           disabled={sending === i.id}
@@ -257,12 +275,12 @@ export default function TeamPage() {
                     </TD>
                     <TD>
                       <div className="flex justify-end">
-                        <button
+                        {canManage && <button
                           onClick={() => cancelInvitation(i.id)}
                           className="p-1 text-text3 hover:text-red rounded"
                         >
                           <Trash2 size={12} />
-                        </button>
+                        </button>}
                       </div>
                     </TD>
                   </TR>

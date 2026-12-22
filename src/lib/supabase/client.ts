@@ -18,6 +18,9 @@ export function isCloudMode(): boolean {
   return Boolean(URL && KEY) && !isSandboxMode();
 }
 
+/** Platform sahibi — tek "Süper Admin" (tüm hesaplar kendi projelerinin sahibidir, süper admin değildir) */
+export const PLATFORM_OWNER_EMAIL = "fozanseyfi@gmail.com";
+
 let client: SupabaseClient | null = null;
 
 export function getSupabase(): SupabaseClient {
