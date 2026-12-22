@@ -1,7 +1,31 @@
 "use client";
 
 import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
+import { persist, createJSONStorage, type StateStorage } from "zustand/middleware";
+import { isCloudMode } from "@/lib/supabase/client";
+
+/**
+ * localStorage sarmalayıcı. Bulut modunda localStorage yalnızca önbellektir —
+ * kota dolarsa (büyük veri) yazma sessizce atlanır, veri Supabase'de güvende.
+ * Yerel modda hata yukarı iletilir (ekranlar kullanıcıyı uyarır).
+ */
+const safeLocalStorage: StateStorage = {
+  getItem: (k) => localStorage.getItem(k),
+  setItem: (k, v) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch (e) {
+      if (!isCloudMode()) throw e;
+      try {
+        localStorage.removeItem(k);
+      } catch {
+        /* yoksay */
+      }
+      console.warn("[store] yerel önbellek dolu — yalnızca bulut kullanılıyor");
+    }
+  },
+  removeItem: (k) => localStorage.removeItem(k),
+};
 import type {
   User,
   Project,
@@ -1658,7 +1682,7 @@ export const useStore = create<StoreState>()(
     }),
     {
       name: "ges-store",
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => safeLocalStorage),
       version: 5,
       migrate: (persistedState, version) => {
         let s = persistedState as Partial<StoreState>;

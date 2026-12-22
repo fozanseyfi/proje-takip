@@ -4,6 +4,7 @@
 
 import { useStore, type StoreState } from "@/lib/store";
 import { getSupabase } from "./client";
+import { backupGet, backupSet, backupDel } from "./local-backup";
 import { pullAll, startSync, stopSync, flushNow, repairMissingIds, COLLECTIONS, MAPS } from "./sync";
 
 /** Bu cihazda en son hangi bulut kullanıcısının verisi önbellekte */
@@ -15,9 +16,10 @@ export type BootResult =
   | { kind: "signed-out" }
   | { kind: "ready"; userId: string; email: string; localImport: { projectCount: number } | null };
 
-function readLocal<T>(key: string): T | null {
+/** Güvenlik kopyasını oku (IndexedDB; eski sürümlerden kalan localStorage kopyası da okunur) */
+async function readBackup<T>(key: string): Promise<T | null> {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = (await backupGet(key)) ?? window.localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : null;
   } catch {
     return null;
@@ -39,9 +41,10 @@ export async function bootCloud(): Promise<BootResult> {
 
   // Bu cihaz daha önce hiç buluta bağlanmadıysa yereldeki veri bulut öncesine aittir
   const lastCloudUser = window.localStorage.getItem(CLOUD_USER_KEY);
-  if (!lastCloudUser && useStore.getState().projects.length > 0 && !window.localStorage.getItem(PRE_CLOUD_KEY)) {
+  if (!lastCloudUser && useStore.getState().projects.length > 0 && !(await backupGet(PRE_CLOUD_KEY).catch(() => undefined))) {
     const raw = window.localStorage.getItem("ges-store");
-    if (raw) window.localStorage.setItem(PRE_CLOUD_KEY, raw);
+    // Kopya alınamazsa buluttan çekme YAPILMAZ — yerel veri ezilmesin
+    if (raw) await backupSet(PRE_CLOUD_KEY, raw);
   }
   // Farklı bir kullanıcının önbelleği varsa önce temizle (veri sızmasın)
   if (lastCloudUser && lastCloudUser !== userId) clearLocalData();
@@ -52,7 +55,7 @@ export async function bootCloud(): Promise<BootResult> {
 
   // Bulut öncesi yerel veri varsa (hesapta başka projeler olsa da) aktarım öner
   let localImport: { projectCount: number } | null = null;
-  const pre = readLocal<{ state?: Partial<StoreState> }>(PRE_CLOUD_KEY);
+  const pre = await readBackup<{ state?: Partial<StoreState> }>(PRE_CLOUD_KEY);
   const cloudIds = new Set(useStore.getState().projects.map((p) => p.id));
   const n = (pre?.state?.projects ?? []).filter((p) => !cloudIds.has(p.id)).length;
   if (n > 0) localImport = { projectCount: n };
@@ -64,7 +67,7 @@ export async function bootCloud(): Promise<BootResult> {
  * Senkron açıkken store birleştirilir; senkron yalnızca yeni kayıtları yükler.
  */
 export async function importPreCloudData(): Promise<number> {
-  const pre = readLocal<{ state?: Partial<StoreState> }>(PRE_CLOUD_KEY);
+  const pre = await readBackup<{ state?: Partial<StoreState> }>(PRE_CLOUD_KEY);
   const st = pre?.state;
   if (!st?.projects?.length) return 0;
   const cur = useStore.getState();
@@ -95,14 +98,16 @@ export async function importPreCloudData(): Promise<number> {
   useStore.setState(patch);
   repairMissingIds();
   await flushNow();
+  await backupDel(PRE_CLOUD_KEY).catch(() => {});
   window.localStorage.removeItem(PRE_CLOUD_KEY);
   return st.projects.length;
 }
 
 /** Aktarımı reddet — yerel kopya silinmez, yalnızca bir daha sorulmaz. */
-export function dismissPreCloudData() {
-  const raw = window.localStorage.getItem(PRE_CLOUD_KEY);
-  if (raw) window.localStorage.setItem(`${PRE_CLOUD_KEY}-dismissed`, raw);
+export async function dismissPreCloudData() {
+  const raw = (await backupGet(PRE_CLOUD_KEY).catch(() => undefined)) ?? window.localStorage.getItem(PRE_CLOUD_KEY);
+  if (raw) await backupSet(`${PRE_CLOUD_KEY}-dismissed`, raw).catch(() => {});
+  await backupDel(PRE_CLOUD_KEY).catch(() => {});
   window.localStorage.removeItem(PRE_CLOUD_KEY);
 }
 
