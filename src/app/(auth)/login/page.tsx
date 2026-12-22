@@ -19,6 +19,13 @@ export default function LoginPage() {
   return isCloudMode() ? <CloudLogin /> : <LocalLogin />;
 }
 
+/** Girişten sonra dönülecek sayfa (?next=/invite/...) — yalnızca site içi yollar */
+function nextPath(): string {
+  if (typeof window === "undefined") return "/portfolio";
+  const n = new URLSearchParams(window.location.search).get("next") ?? "";
+  return n.startsWith("/") && !n.startsWith("//") ? n : "/portfolio";
+}
+
 function CloudLogin() {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -29,10 +36,10 @@ function CloudLogin() {
     const sb = getSupabase();
     // Oturum zaten açıksa (veya e-posta onay bağlantısından dönüldüyse) uygulamaya geç
     sb.auth.getSession().then(({ data }) => {
-      if (data.session) router.replace("/portfolio");
+      if (data.session) router.replace(nextPath());
     });
     const { data: sub } = sb.auth.onAuthStateChange((event, session) => {
-      if (session && event === "SIGNED_IN") router.replace("/portfolio");
+      if (session && event === "SIGNED_IN") router.replace(nextPath());
     });
     const q = new URLSearchParams(window.location.search);
     if (q.get("confirmed") === "1") setNote("E-posta adresiniz onaylandı. Giriş yapabilirsiniz.");
@@ -54,12 +61,12 @@ function CloudLogin() {
       setError(translateAuthError(error.message));
       return;
     }
-    router.replace("/portfolio");
+    router.replace(nextPath());
   }
 
   return (
     <LoginKitPage
-      platform={{ ...LOGIN_PLATFORM, links: { ...LOGIN_PLATFORM.links, register: "/register" } }}
+      platform={{ ...LOGIN_PLATFORM, links: { ...LOGIN_PLATFORM.links, register: nextPath() === "/portfolio" ? "/register" : `/register?next=${encodeURIComponent(nextPath())}` } }}
       form={{ onSubmit, pending, error, note }}
     />
   );

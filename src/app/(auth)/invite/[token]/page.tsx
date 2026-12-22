@@ -9,9 +9,16 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { isCloudMode } from "@/lib/supabase/client";
+import { CloudInvite } from "./cloud-invite";
 
 export default function InviteAcceptPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = use(params);
+  return isCloudMode() ? <CloudInvite token={token} /> : <LocalInvite token={token} />;
+}
+
+/** Yerel mod (Supabase yok) — eski davranış */
+function LocalInvite({ token }: { token: string }) {
   const router = useRouter();
   const invitations = useStore((s) => s.invitations);
   const projects = useStore((s) => s.projects);

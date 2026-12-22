@@ -9,6 +9,14 @@ import { getSupabase } from "@/lib/supabase/client";
 
 type Mode = "login" | "register" | "forgot";
 
+/** Girişten sonra dönülecek sayfa (?next=/invite/...) — yalnızca site içi yollar */
+function nextPath(): string {
+  if (typeof window === "undefined") return "/portfolio";
+  const n = new URLSearchParams(window.location.search).get("next") ?? "";
+  return n.startsWith("/") && !n.startsWith("//") ? n : "/portfolio";
+}
+
+
 /**
  * Supabase kayıt / şifre sıfırlama kartı (/register, /forgot-password).
  * Giriş, platformlar arası ortak giriş tasarımında (login-kit) yapılır.
@@ -24,10 +32,10 @@ export function CloudAuthCard({ initialMode }: { initialMode: Exclude<Mode, "log
   useEffect(() => {
     const sb = getSupabase();
     sb.auth.getSession().then(({ data }) => {
-      if (data.session) router.replace("/portfolio");
+      if (data.session) router.replace(nextPath());
     });
     const { data: sub } = sb.auth.onAuthStateChange((event, session) => {
-      if (session && (event === "SIGNED_IN" || event === "INITIAL_SESSION")) router.replace("/portfolio");
+      if (session && (event === "SIGNED_IN" || event === "INITIAL_SESSION")) router.replace(nextPath());
     });
     if (new URLSearchParams(window.location.search).get("confirmed") === "1") {
       setInfo("E-posta adresiniz onaylandı. Giriş yapabilirsiniz.");
@@ -49,7 +57,7 @@ export function CloudAuthCard({ initialMode }: { initialMode: Exclude<Mode, "log
       if (mode === "login") {
         const { error } = await sb.auth.signInWithPassword({ email, password });
         if (error) throw error;
-        router.replace("/portfolio");
+        router.replace(nextPath());
       } else if (mode === "register") {
         if (password.length < 8) throw new Error("Şifre en az 8 karakter olmalı.");
         const { data, error } = await sb.auth.signUp({
@@ -57,12 +65,15 @@ export function CloudAuthCard({ initialMode }: { initialMode: Exclude<Mode, "log
           password,
           options: {
             data: { full_name: fullName },
-            emailRedirectTo: `${window.location.origin}/login?confirmed=1`,
+            emailRedirectTo:
+              nextPath() === "/portfolio"
+                ? `${window.location.origin}/login?confirmed=1`
+                : `${window.location.origin}${nextPath()}`,
           },
         });
         if (error) throw error;
         if (data.session) {
-          router.replace("/portfolio");
+          router.replace(nextPath());
         } else {
           setInfo(`${email} adresine bir onay bağlantısı gönderdik. Bağlantıya tıkladıktan sonra giriş yapabilirsiniz.`);
         }

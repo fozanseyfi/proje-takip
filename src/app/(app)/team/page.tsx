@@ -14,6 +14,22 @@ import { confirmAction } from "@/components/ui/confirm";
 import { TableWrap, Table, THead, TBody, TR, TH, TD, Empty } from "@/components/ui/table";
 import { formatDate } from "@/lib/utils";
 import type { Role } from "@/lib/store/types";
+import { useToast } from "@/components/ui/toast";
+import { isCloudMode, getSupabase } from "@/lib/supabase/client";
+import { flushNow, errorText } from "@/lib/supabase/sync";
+
+/** Bulut: davet e-postasını sunucudan gönder */
+async function sendInviteEmail(invitationId: string): Promise<{ ok: boolean; kind?: string; error?: string }> {
+  await flushNow(); // davet kaydı önce veritabanına yazılsın
+  const { data } = await getSupabase().auth.getSession();
+  const res = await fetch("/api/invite", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token ?? ""}` },
+    body: JSON.stringify({ invitationId }),
+  });
+  const body = (await res.json().catch(() => ({}))) as { ok?: boolean; kind?: string; error?: string };
+  return res.ok ? { ok: true, kind: body.kind } : { ok: false, error: body.error ?? `HTTP ${res.status}` };
+}
 
 const ROLE_LABEL: Record<Role, string> = {
   super_admin: "Süper Admin",
@@ -40,7 +56,39 @@ export default function TeamPage() {
   const createInvitation = useStore((s) => s.createInvitation);
   const cancelInvitation = useStore((s) => s.cancelInvitation);
 
+  const toast = useToast((s) => s.push);
+  const cloud = isCloudMode();
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [sending, setSending] = useState<string | null>(null);
+
+  async function emailInvite(invitationId: string, email: string) {
+    setSending(invitationId);
+    try {
+      const r = await sendInviteEmail(invitationId);
+      if (r.ok) toast(`Davet e-postası ${email} adresine gönderildi`, "success");
+      else toast(`Davet e-postası gönderilemedi: ${r.error}`, "error");
+    } catch (e) {
+      toast(`Davet e-postası gönderilemedi: ${errorText(e)}`, "error");
+    } finally {
+      setSending(null);
+    }
+  }
+
+  async function changeRole(memberId: string, userId: string, role: Role) {
+    if (cloud && project) {
+      const { error } = await getSupabase().from("project_members").update({ role }).eq("project_id", project.id).eq("user_id", userId);
+      if (error) return toast(`Rol değiştirilemedi: ${error.message}`, "error");
+    }
+    updateMemberRole(memberId, role);
+  }
+
+  async function dropMember(memberId: string, userId: string) {
+    if (cloud && project) {
+      const { error } = await getSupabase().from("project_members").delete().eq("project_id", project.id).eq("user_id", userId);
+      if (error) return toast(`Üye çıkarılamadı: ${error.message}`, "error");
+    }
+    removeMember(memberId);
+  }
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
 
   const memberRows = useMemo(() => {
@@ -108,7 +156,7 @@ export default function TeamPage() {
                     <TD>
                       <Select
                         value={member.role}
-                        onChange={(e) => updateMemberRole(member.id, e.target.value as Role)}
+                        onChange={(e) => void changeRole(member.id, member.userId, e.target.value as Role)}
                         disabled={user?.isSuperAdmin}
                         className="!py-1 !px-2 !text-xs"
                       >
@@ -130,7 +178,7 @@ export default function TeamPage() {
                                 message: "Bu üye projeden çıkarılır. Hesabı silinmez, tekrar davet edilebilir.",
                                 confirmText: "Çıkart",
                               })) {
-                                removeMember(member.id);
+                                await dropMember(member.id, member.userId);
                               }
                             }}
                             className="p-1 text-text3 hover:text-red rounded"
@@ -181,6 +229,16 @@ export default function TeamPage() {
                       )}
                     </TD>
                     <TD>
+                      <div className="flex flex-wrap items-center gap-3">
+                      {cloud && !i.acceptedAt && (
+                        <button
+                          onClick={() => void emailInvite(i.id, i.email)}
+                          disabled={sending === i.id}
+                          className="text-xs text-accent hover:underline disabled:opacity-50"
+                        >
+                          {sending === i.id ? "Gönderiliyor…" : "E-postayı tekrar gönder"}
+                        </button>
+                      )}
                       <button
                         onClick={() => copyInviteLink(i.token)}
                         className="flex items-center gap-1.5 text-xs text-accent hover:underline"
@@ -195,6 +253,7 @@ export default function TeamPage() {
                           </>
                         )}
                       </button>
+                      </div>
                     </TD>
                     <TD>
                       <div className="flex justify-end">
@@ -214,23 +273,30 @@ export default function TeamPage() {
         </Card>
       )}
 
-      <Alert variant="info" className="mt-4">
+      {!cloud && <Alert variant="info" className="mt-4">
         <strong>Lokal mod:</strong> Davet e-postası gönderilmez. Davet linkini kopyalayıp manuel paylaşabilirsin.
-        Supabase entegrasyonu sonrası Resend ile otomatik e-posta gönderilir.
-      </Alert>
+        Supabase entegrasyonu sonrası otomatik e-posta gönderilir.
+      </Alert>}
+      {cloud && (
+        <Alert variant="info" className="mt-4">
+          Davet edilen kişiye e-posta ile bağlantı gider. Bağlantıya tıklayınca (yeni kullanıcıysa ad ve şifresini belirleyip) projeye katılır.
+          E-posta gelmezse gereksiz klasörüne baktırın ya da &quot;Linki Kopyala&quot; ile bağlantıyı doğrudan iletin.
+        </Alert>
+      )}
 
       <InviteDialog
         open={inviteOpen}
         onClose={() => setInviteOpen(false)}
         onSubmit={(email, role) => {
           if (!currentUser || !project) return;
-          createInvitation({
+          const inv = createInvitation({
             projectId: project.id,
-            email,
+            email: email.trim().toLowerCase(),
             role,
             invitedBy: currentUser.id,
           });
           setInviteOpen(false);
+          if (cloud) void emailInvite(inv.id, inv.email);
         }}
       />
     </>
