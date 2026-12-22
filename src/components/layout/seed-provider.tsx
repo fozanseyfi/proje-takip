@@ -75,6 +75,10 @@ function CloudGate({ children }: { children: React.ReactNode }) {
       if (document.visibilityState === "visible") void refreshFromCloud().catch(() => {});
     };
     document.addEventListener("visibilitychange", onVisible);
+    // Ekip arkadaşlarının değişiklikleri için 2 dakikada bir tazele (sekme açıkken)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshFromCloud(110_000).catch(() => {});
+    }, 120_000);
 
     const { data: sub } = getSupabase().auth.onAuthStateChange((event) => {
       if (event === "SIGNED_OUT") {
@@ -85,6 +89,7 @@ function CloudGate({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
       document.removeEventListener("visibilitychange", onVisible);
+      window.clearInterval(timer);
       sub.subscription.unsubscribe();
     };
   }, [router]);

@@ -19,6 +19,7 @@ import { useStore, type StoreState } from "@/lib/store";
 import type { Project, ProjectMember, User, DailyReport } from "@/lib/store/types";
 import { getSupabase, PLATFORM_OWNER_EMAIL } from "./client";
 import { isIdbPhotoUrl, resolvePhotoUrl } from "@/lib/data/photo-store";
+import { useToast } from "@/components/ui/toast";
 
 /** Supabase "records" tablosuna giden koleksiyonlar */
 export const COLLECTIONS = [
@@ -122,6 +123,36 @@ export async function pullAll(userId: string, email: string): Promise<PullResult
   for (const m of maps) {
     const obj = (patch as Record<string, Record<string, unknown>>)[m.kind];
     if (obj) obj[m.project_id] = m.data;
+  }
+
+  // Değişmemiş kayıtların nesne kimliğini koru — açık formlar (ör. günlük rapor)
+  // arka plan tazelemesinde sıfırlanmasın, gereksiz yeniden çizim olmasın.
+  const current = useStore.getState();
+  const keepSame = <T extends { id?: string }>(next: T[], prevArr: T[]): T[] => {
+    const byId = new Map(prevArr.map((x) => [x.id, x]));
+    let changed = next.length !== prevArr.length;
+    const out = next.map((x) => {
+      const old = byId.get(x.id);
+      if (old && sameContent(old, x)) return old;
+      changed = true;
+      return x;
+    });
+    return changed ? out : prevArr;
+  };
+  patch.projects = keepSame(patch.projects, current.projects);
+  for (const k of COLLECTIONS) {
+    (patch as Record<string, unknown>)[k] = keepSame(
+      (patch as Record<string, { id?: string }[]>)[k],
+      current[k] as { id?: string }[]
+    );
+  }
+  for (const k of MAPS) {
+    const next = (patch as Record<string, Record<string, unknown>>)[k];
+    const prevMap = current[k] as Record<string, unknown>;
+    for (const pid of Object.keys(next)) if (sameContent(prevMap[pid], next[pid])) next[pid] = prevMap[pid];
+    if (Object.keys(next).length === Object.keys(prevMap).length && Object.keys(next).every((pid) => next[pid] === prevMap[pid])) {
+      (patch as Record<string, unknown>)[k] = prevMap;
+    }
   }
   patch.members = members.map(
     (m): ProjectMember => ({
@@ -291,8 +322,40 @@ function sameContent(x: unknown, y: unknown): boolean {
   }
 }
 
+/**
+ * Yazma yetkisi olmayan projeler: görüntüleyici olunan davetli projeler.
+ * Bunlardaki yerel değişiklikler buluta gönderilmez; kullanıcı uyarılır ve
+ * veri buluttan tazelenerek geri alınır.
+ */
+function readOnlyScope() {
+  const s = useStore.getState();
+  const me = s.currentUserId;
+  const readOnly = new Set<string>();
+  const owned = new Set<string>();
+  for (const m of s.members) {
+    if (m.userId !== me) continue;
+    if (m.isOwner) owned.add(m.projectId);
+    else if (m.role === "viewer") readOnly.add(m.projectId);
+  }
+  return { readOnly, owned };
+}
+
+let readOnlyWarnedAt = 0;
+function warnReadOnly() {
+  if (Date.now() - readOnlyWarnedAt > 5000) {
+    readOnlyWarnedAt = Date.now();
+    useToast.getState().push("Bu işlem için yetkiniz yok (görüntüleme yetkisi) — değişiklik kaydedilmedi.", "warning", 5000);
+  }
+  // Yerel değişikliği geri al: buluttaki hâli yeniden yükle
+  setTimeout(() => {
+    void import("./session").then((m) => m.refreshFromCloud(0)).catch(() => {});
+  }, 1500);
+}
+
 async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
   const sb = getSupabase();
+  const { readOnly, owned } = readOnlyScope();
+  let blocked = 0;
   let did = false;
   const mark = () => {
     if (!did) setStatus("saving");
@@ -302,7 +365,9 @@ async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
   // 1) Projeler (önce — diğer kayıtların yabancı anahtarı)
   if (a.projects !== b.projects) {
     const before = new Map(a.projects.map((p) => [p.id, p]));
-    const upserts = b.projects.filter((p) => !sameContent(before.get(p.id), p));
+    const changed = b.projects.filter((p) => !sameContent(before.get(p.id), p));
+    const upserts = changed.filter((p) => !readOnly.has(p.id));
+    blocked += changed.length - upserts.length;
     if (upserts.length) {
       mark();
       for (const c of chunks(upserts)) {
@@ -322,10 +387,13 @@ async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
     const before = new Map(A.map((x) => [x.id, x]));
     const ids = new Set(B.map((x) => x.id));
     // Silinmiş bir projeye ait "yetim" kayıtlar yazılamaz (yabancı anahtar) — atla
-    const upserts = B.filter(
+    const changed = B.filter(
       (x) => before.get(x.id) !== x && !sameContent(before.get(x.id), x) && (!x.projectId || projectIds.has(x.projectId))
     );
-    const deletes = A.filter((x) => !ids.has(x.id)).map((x) => x.id);
+    const upserts = changed.filter((x) => !x.projectId || !readOnly.has(x.projectId));
+    const removed = A.filter((x) => !ids.has(x.id));
+    const deletes = removed.filter((x) => !x.projectId || !readOnly.has(x.projectId)).map((x) => x.id);
+    blocked += changed.length - upserts.length + removed.length - deletes.length;
     if (upserts.length) {
       mark();
       for (const c of chunks(upserts)) {
@@ -357,6 +425,7 @@ async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
     if (A === B) continue;
     const rows = Object.keys(B)
       .filter((pid) => !sameContent(A[pid], B[pid]) && projectIds.has(pid))
+      .filter((pid) => (readOnly.has(pid) ? (blocked++, false) : true))
       .map((pid) => ({ project_id: pid, kind: k, data: B[pid] }));
     if (rows.length) {
       mark();
@@ -393,13 +462,19 @@ async function pushDiff(a: Snapshot, b: Snapshot): Promise<boolean> {
   // 4) Silinen projeler (en son — cascade ile kayıtları da gider)
   if (a.projects !== b.projects) {
     const ids = new Set(b.projects.map((p) => p.id));
-    const deletes = a.projects.filter((p) => !ids.has(p.id)).map((p) => p.id);
+    const removedProjects = a.projects.filter((p) => !ids.has(p.id));
+    // Yalnızca sahibi proje silebilir; davetli projeyi silmek "ayrılmak" değildir
+    // (üyelik kaydı olmayan = yeni oluşturulmuş, henüz buluttan dönmemiş proje → sahibi biziz)
+    const memberOf = new Set(useStore.getState().members.map((m) => m.projectId));
+    const deletes = removedProjects.filter((p) => owned.has(p.id) || !memberOf.has(p.id)).map((p) => p.id);
+    blocked += removedProjects.length - deletes.length;
     if (deletes.length) {
       mark();
       const { error } = await sb.from("projects").delete().in("id", deletes);
       if (error) throw error;
     }
   }
+  if (blocked > 0) warnReadOnly();
   return did;
 }
 
